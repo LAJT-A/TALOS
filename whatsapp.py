@@ -152,7 +152,17 @@ def _run(folder, on_message, on_status):
     props = DeviceProps(os="TALOS", platformType=DeviceProps.SAFARI, requireFullSync=True,
                         historySyncConfig=DeviceProps.HistorySyncConfig(fullSyncDaysLimit=365,
                                                                         supportGroupHistory=True))
+    flag = os.path.join(folder, "whatsapp_revincular.txt")
     while True:
+        if os.path.exists(flag) and os.path.exists(db):  # la sesion la cerraron desde el telefono: QR nuevo
+            try:
+                os.replace(db, db.replace(".db", time.strftime("_vieja_%Y%m%d_%H%M%S.db")))
+                for extra in ("-wal", "-shm"):
+                    if os.path.exists(db + extra):
+                        os.remove(db + extra)
+                os.remove(flag)
+            except OSError as e:
+                on_status(f"WhatsApp directo: no pude apartar whatsapp.db ({e})")
         client = NewClient(db, uuid="talos", props=props)
 
         def on_qr(_, data):
@@ -183,7 +193,12 @@ def _run(folder, on_message, on_status):
         @client.event(LoggedOutEv)
         def _logged_out(cl, ev):
             state["status"] = "logged_out"
-            on_status("WhatsApp directo: cerraste la sesión desde el teléfono; preparo un QR nuevo")
+            on_status("WhatsApp directo: cerraste la sesión desde el teléfono. Cierra y abre TALOS para el QR nuevo")
+            try:
+                with open(flag, "w") as f:
+                    f.write(time.strftime("%Y-%m-%d %H:%M"))
+            except OSError:
+                pass
             try:
                 cl.disconnect()
             except Exception:
