@@ -23,9 +23,9 @@ import threading
 import time
 
 COMMAND = ".soundsticker"
-PACK = "LAJT Stickers"
+PACK = "Sound Sticker"
 AUTHOR = "TALOS"
-PACK_ID = "com.lajt.talos.stickers"
+PACK_ID = "com.whatsapp.soundsticker"
 MAX_VIDEO_SECONDS = 10
 MAX_AUDIO_SECONDS = 9.9
 MAX_WEBP_BYTES = 1_000_000
