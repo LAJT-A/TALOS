@@ -2049,8 +2049,8 @@ def bot_event(ev):
 def open_bot_window():
     """Abre la ventana del bot si no esta abierta (si la cierras, vuelve cuando alguien escriba)."""
     proc = bot_window["proc"]
-    if not BOT_WINDOW or (proc is not None and proc.poll() is None):
-        return
+    if not BOT_WINDOW or os.environ.get("TALOS_APP") or (proc is not None and proc.poll() is None):
+        return  # con la app de TALOS abierta, los chats ya se ven ahi
     exe = sys.executable
     quiet = os.path.join(os.path.dirname(exe), "pythonw.exe")
     try:
@@ -2084,6 +2084,11 @@ def bot_commands():
 
 def bot_window_reset():
     """Al arrancar: ventana limpia (lo de antes no sigue)."""
+    try:  # para que la app de TALOS sepa que ya esta corriendo
+        with open(os.path.join(HERE, "talos_pid.txt"), "w") as f:
+            f.write(str(os.getpid()))
+    except OSError:
+        pass
     try:
         with open(BOT_EVENTS, "w", encoding="utf-8") as f:
             f.write(json.dumps({"time": time.strftime("%H:%M"), "kind": "reset",
