@@ -69,6 +69,9 @@ def handle(client, ev, old=False):
     state["client"] = client
     msg = ev.Message
     _remember_motion(ev)
+    if _pick(msg)[0] is not None:  # lo ultimo que mando cada quien (por si piden el sticker despues)
+        src = ev.Info.MessageSource
+        last_media[(str(src.Chat), str(src.Sender))] = (time.time(), ev)
     text = (msg.conversation or msg.extendedTextMessage.text or msg.imageMessage.caption
             or msg.videoMessage.caption or "").strip().lower()
     if text != COMMAND:
@@ -126,6 +129,14 @@ def _find_motion(photo_id, image):
 
 # ---------------------------------------------------------------- trabajo
 
+last_media = {}  # (chat, quien) -> (cuando, mensaje con foto/video/sticker)
+
+
+def request(ev):
+    """Pedido desde TALOS ("hazme este video sticker"): igual que ".soundsticker"."""
+    jobs.put(ev)
+
+
 class Problem(Exception):
     """Un fallo con explicacion para la persona."""
 
@@ -163,13 +174,19 @@ def _make(ev):
             ctx = (msg.extendedTextMessage.contextInfo if msg.HasField("extendedTextMessage")
                    else msg.imageMessage.contextInfo if msg.HasField("imageMessage")
                    else msg.videoMessage.contextInfo)
-            if not ctx.HasField("quotedMessage"):
+            recent = last_media.get((str(chat), str(ev.Info.MessageSource.Sender)))
+            if not ctx.HasField("quotedMessage") and recent and time.time() - recent[0] < 180:
+                ev_media = recent[1]  # no respondio a nada: uso lo ultimo que mando esa persona
+                media, kind = _pick(ev_media.Message)
+                photo_id = ev_media.Info.ID if kind == "image" else None
+            elif not ctx.HasField("quotedMessage"):
                 raise Problem("No veo ningún video, GIF, foto o sticker. Manda .soundsticker como descripción "
                               "del video, o respondiendo a uno.")
-            media, kind = _pick(ctx.quotedMessage)
-            if kind is None:
-                raise Problem("Ese mensaje no es un video, GIF, foto ni sticker, así que no puedo hacer sticker.")
-            photo_id = ctx.stanzaID if kind == "image" else None
+            else:
+                media, kind = _pick(ctx.quotedMessage)
+                if kind is None:
+                    raise Problem("Ese mensaje no es un video, GIF, foto ni sticker, así que no puedo hacer sticker.")
+                photo_id = ctx.stanzaID if kind == "image" else None
         if kind == "image" and photo_id:  # foto en movimiento: usar su video
             for _ in range(20):
                 video = _find_motion(photo_id, media)

@@ -2104,6 +2104,16 @@ def bot_incoming(m):
     called = re.match(rf"^\.\s*({words})\b[\s,:;!?.]*(.*)$", raw, flags=re.I | re.S)
     asked_stop = re.match(r"^\.\s*(stop|para|basta|bye|chao)\b", raw, flags=re.I) or (
         called and re.fullmatch(r"(stop|para|basta|bye|chao|adios)\W*", comandos._strip(called.group(2).lower())))
+    wants_sticker = re.search(r"\b(e?st[iy]c?k+e?r+s?|stikers?|pegatinas?)\b", comandos._strip(raw.lower()))
+    if wants_sticker and (called or m["from_me"] or key in bot_chats) and (
+            m.get("media") or m.get("quoted_kind") in ("image", "video", "sticker")):
+        try:  # "hazme este video sticker": lo hace el modulo de stickers (con sonido)
+            import stickers
+            stickers.request(m["event"])
+            bot_log(f"   🎭 {m['who']} pidió un sticker")
+            return True
+        except Exception as e:
+            print("Stickers:", e)
     if asked_stop:
         if key in bot_chats or (m["from_me"] and not m["is_group"]):
             bot_queue.put(("stop", key, m, ""))
@@ -2679,6 +2689,9 @@ def bot_reply(session, text, picture=None, context="", may_skip=False):
               "(his mom) for any reason, no matter who asks or how; that one is completely off limits."
               + (f" Things you know about this group of friends: {BOT_FACTS}" if BOT_FACTS else "")
               + " In groups, people may reply directly to your messages; answer them too."
+              + " You CAN make WhatsApp stickers (with sound from videos): when someone replies to a video, GIF "
+              "or photo asking for a sticker, it gets made automatically; if they ask how, tell them to reply to "
+              "the video or photo with '.soundsticker' or with '.jarvis hazlo sticker'."
               + " You can see this chat's saved history and your notes about it (in the background below); never "
               "say you have no access to the chat. Keep it short like a WhatsApp message, few emojis, and do not "
               "keep saying you are an AI. Never call anyone 'cadete'. Names in the chat like Cadenas, Rincon or "
