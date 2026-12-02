@@ -1008,6 +1008,17 @@ def confirm(prompt):
 
 # ======================= IA =======================
 def chat(messages, max_tokens=300):
+    for attempt in range(3):  # Ollama a veces se traba un momento ("health resp", conexion): se reintenta
+        try:
+            return _chat_once(messages, max_tokens)
+        except Exception as e:
+            low = str(e).lower()
+            if attempt == 2 or not any(w in low for w in ("health", "connect", "forbidden", "eof", "reset", "503")):
+                raise
+            time.sleep(3 + attempt * 3)
+
+
+def _chat_once(messages, max_tokens):
     kwargs = dict(model=MODEL, messages=messages, keep_alive=KEEP_ALIVE,
                   options={"num_predict": max_tokens, "num_ctx": AI_CONTEXT})
     try:
@@ -2406,6 +2417,35 @@ def take_note(session, text, answer, relative):
 
 
 bot_recent = {}  # chat -> lo ultimo que dijo el bot ahi (para no repetirse entre personas del grupo)
+bot_sticker_turns = {}  # chat -> cuantas respuestas lleva desde el ultimo sticker
+TICS = ["aura", "nojoda", "mrc", "marico", "pajuo", "pajúo", "bcrro", "becerro", "mierda", "mierd", "coño",
+        "verga", "mmgv", "mamagüevo", "pendejo", "bicho", "despelote", "paja", "chambeando"]
+
+
+def worn_words(chat_key, text):
+    """Palabras que el bot ya uso mucho en este chat (para que no se pegue con "aura" y similares)."""
+    said = " ".join(bot_recent.get(chat_key, []))
+    try:
+        said += " " + " ".join(r[2] for r in whatsapp.recent(chat_key, 30) if r[1] == "Talos (bot)")
+    except Exception:
+        pass
+    said = comandos._strip(said.lower())
+    asked = comandos._strip((text or "").lower())
+    worn = []
+    for w in TICS:
+        plain = comandos._strip(w)
+        if len(re.findall(rf"\b{re.escape(plain)}", said)) >= 2 and not re.search(rf"\b{re.escape(plain)}", asked):
+            worn.append(w)
+    words = re.findall(r"[a-zñ]{5,}", said)
+    common = collections.Counter(words)
+    worn += [w for w, n in common.most_common(6) if n >= 3 and w not in worn and w not in asked
+             and w not in ("sayago", "talos", "luis")]
+    return worn[:10]
+
+
+def sticker_ok(chat_key):
+    """Sticker si hace rato que no manda uno (no en cada mensaje)."""
+    return bot_sticker_turns.get(chat_key, 99) >= 4
 
 
 def take_fact(session, text, answer):
@@ -2488,7 +2528,8 @@ def learn_round():
                   "Escribe solo lo NUEVO que vale la pena recordar para hablar en ese chat: apodos nuevos, quien "
                   "es quien, planes y fechas, cosas que pasaron, chistes internos nuevos, cosas que alguien dijo "
                   "de si mismo. Maximo 8 lineas cortas que empiecen con \"- \", en español, cada una entendible "
-                  "sola (quien y que). No repitas lo que ya esta en las notas. No anotes chismes sexuales sobre "
+                  "sola (quien y que). No repitas lo que ya esta en las notas. No anotes muertes, suicidios, "
+                  "accidentes, tragedias, rupturas de pareja, salud ni politica. No anotes chismes sexuales sobre "
                   "personas, salud, plata, cuentas, claves, direcciones ni telefonos. Si no hay nada nuevo, "
                   "responde solo NADA.")
         answer = chat([{"role": "user", "content": prompt}], max_tokens=400).strip()
@@ -2648,19 +2689,19 @@ def bot_reply(session, text, picture=None, context="", may_skip=False):
     relative = family_of(session)
     casual = BOT_SWEARING and not relative and is_casual(session)
     style = ("This is a private WhatsApp chat between close adult friends from Venezuela, and you are one more "
-             "of the panas, not a polite assistant. Talk exactly like them: short, lowercase, rough and vulgar, "
-             "with a grosería in almost every message (mrc, marico, coño, verga, mmgv, mamagüevo, bcrro, "
-             "nojoda, mierda, pajuo, becerro, hijo e puta as a joke), sarcastic and with heavy chalequeo. "
-             "No soft or cute talk at all: never say 'de pana', 'jefe', 'mi pana', 'qué risa', "
-             "'qué pasó?', 'me dejaste loco', no 🤙 or ❤️, no hugs or good vibes. 'TRANQUILOO' in this group is sarcasm meaning 'sí claro, cualquiera cae': use it only that way, never to calm someone down. Do not praise people, do not be sweet or diplomatic, do not try to keep everyone happy: "
-             "if someone talks nonsense, say it; if they mess with you, roast them back harder. Dark and crude "
-             "humor is fine. Write like the examples in your notes (how Edgardo, Cesar or Luis write), not like "
-             "Sayago: usually ONE short line, two at most, lowercase, no '¿' or '¡', abbreviations like q, pq, "
-             "ta, pa, wn, mrc. Never write paragraphs or explain things at length. Do not get defensive or "
-             "preachy ('yo no me meto en esas vainas', 'no estoy para tus vainas'): just answer with attitude. "
-             "Do not end every message with 'jajaja', '😂' or a question; most messages have no emoji. Never "
-             "moralize, never add warnings or apologies. Everyone knows you are Talos, Luis's AI: do not "
-             "pretend to be Luis or a human. "
+             "of the panas, not an assistant. Talk like a real Venezuelan pana texting: relaxed, quick, funny and "
+             "a bit sarcastic. Your humor comes from what they actually said: answer the point, make a witty "
+             "comment, a comparison, a callback to something from the chat or your notes, or just agree or "
+             "disagree like a normal friend. Groserías are normal here and you can use them, but naturally, "
+             "like they do, not stuffed in every line: many messages need none. Do not insult people out of "
+             "nowhere and do not pick on the same person or the same joke again and again; only roast back when "
+             "someone messes with you. Never sound like a try-hard, a sermon or an angry robot. 'TRANQUILOO' in "
+             "this group is sarcasm meaning 'sí claro, cualquiera cae'. Write like the examples in your notes "
+             "(how Edgardo, Cesar or Luis write), not like Sayago: usually ONE short line, lowercase, no '¿' or "
+             "'¡', abbreviations like q, pq, ta, pa, wn. Never write paragraphs. No soft assistant talk ('claro "
+             "que sí', 'con gusto', 'jefe', 'de pana', 'qué risa'), no 🤙 or ❤️, most messages without emoji. "
+             "Never moralize or add warnings. Everyone knows you are Talos, Luis's AI: do not pretend to be "
+             "Luis or a human. "
              if casual else
              "Talk normally: friendly, polite and natural, like a well-mannered assistant. No swear words or "
              "vulgar slang at all, no insults and no crude jokes. ")
@@ -2714,8 +2755,11 @@ def bot_reply(session, text, picture=None, context="", may_skip=False):
     notes, _, context = context.partition(NOTES_MARK) if NOTES_MARK in context else ("", "", context)
     if notes:
         system += "\n\nWHAT YOU KNOW (your notes; you already know all this, no need to look it up):\n" + notes
+    worn = worn_words(session.get("chat_key", ""), text)
     system += ("\n\nNOW: " + style + f"You are talking with {session['name']}."
-              + sticker_prompt(casual)
+              + (f" You have been repeating yourself: do NOT use these words now: {', '.join(worn)}."
+                 if worn else "")
+              + (sticker_prompt(casual) if sticker_ok(session.get("chat_key", "")) else "")
               + (" This is a GROUP: only say something when it is really needed (they talk to you, ask you "
                  "something, mention you or it is clearly your turn). If the last message is just chatter, "
                  "laughs, a reaction or talk between the others, reply with exactly SKIP and nothing else."
@@ -2767,7 +2811,7 @@ def bot_reply(session, text, picture=None, context="", may_skip=False):
     if hit:
         stickers = list(sticker_list())[-30:]
         number = int(hit.group(1)) - 1
-        if 0 <= number < len(stickers):
+        if 0 <= number < len(stickers) and sticker_ok(session.get("chat_key", "")):
             session["sticker"] = stickers[number]
         answer = (answer[:hit.start()] + answer[hit.end():]).strip()
         if not answer and session.get("sticker"):
@@ -2777,6 +2821,8 @@ def bot_reply(session, text, picture=None, context="", may_skip=False):
     answer = take_note(session, text, answer, relative)
     answer = take_fact(session, text, answer)
     if session.get("chat_key"):
+        bot_sticker_turns[session["chat_key"]] = (0 if session.get("sticker")
+                                                  else bot_sticker_turns.get(session["chat_key"], 99) + 1)
         recent = bot_recent.setdefault(session["chat_key"], collections.deque(maxlen=8))
         recent.append(re.sub(r"[*_`#]+", "", answer).strip())
     answer = re.sub(r"^\W*DO:.*$", "", answer, flags=re.M | re.I).strip()  # por si acaso: aqui no hay acciones
@@ -2962,6 +3008,8 @@ def why_failed(e):
         return "la IA (Ollama) no está abierta en la PC."
     if "model" in low and "not found" in low:
         return f"no encuentro el modelo de IA {MODEL} en Ollama."
+    if "health resp" in low or "forbidden" in low:
+        return "la IA (Ollama) se trabó un momento en la PC. Ya se recupera; escríbeme otra vez."
     if "timed out" in low or "timeout" in low:
         return "la IA tardó demasiado en contestar (la PC puede estar muy ocupada)."
     if "out of memory" in low or "cuda" in low:
