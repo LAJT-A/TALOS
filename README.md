@@ -173,3 +173,12 @@ casi por completo. La voz es [Piper](https://github.com/rhasspy/piper) con el mo
 ## Licencia
 
 [MIT](LICENSE)
+
+## Stickers con sonido
+
+Manda `.soundsticker` como descripción de un video, GIF o foto (o respondiendo a uno) y TALOS
+devuelve el sticker: animado y con sonido si el video tiene audio, con el video de las fotos en
+movimiento, o fijo si es una foto normal. Reacciona ⏳ / ✅ / ❌ y, si falla, explica por qué.
+Necesita [FFmpeg](https://ffmpeg.org) (`winget install Gyan.FFmpeg`). Es lo mismo que
+[lajt-sticker-bot](https://github.com/LAJT-A/lajt-sticker-bot), que sigue disponible aparte.
+

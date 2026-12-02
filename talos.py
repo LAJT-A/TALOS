@@ -2933,7 +2933,31 @@ def bot_worker():
             bot_send_reply(m, session, answer)
             bot_log(f"   → {answer}   ({time.time() - started:.1f} s)")
         except Exception as e:
-            bot_log(f"Error: {e}")
+            reason = why_failed(e)
+            bot_log(f"   ❌ Falló: {reason}")
+            try:  # que la persona sepa por que no respondio
+                whatsapp.reply_text(m["event"], f"⚠️ No pude responder: {reason}", bot=True)
+            except Exception:
+                pass
+
+
+def why_failed(e):
+    """El error explicado en palabras normales."""
+    text = str(e)
+    low = text.lower()
+    if "connect" in low and ("11434" in low or "ollama" in low or "refused" in low):
+        return "la IA (Ollama) no está abierta en la PC."
+    if "model" in low and "not found" in low:
+        return f"no encuentro el modelo de IA {MODEL} en Ollama."
+    if "timed out" in low or "timeout" in low:
+        return "la IA tardó demasiado en contestar (la PC puede estar muy ocupada)."
+    if "out of memory" in low or "cuda" in low:
+        return "a la PC se le acabó la memoria para la IA. Cierra algún juego o programa pesado."
+    if "not connected" in low or "websocket" in low or "disconnect" in low:
+        return "se cayó la conexión con WhatsApp; se reconecta solo en un momento."
+    return f"error inesperado ({text[:150]})."
+
+
 
 
 def bot_stop_target(plain):
@@ -3186,6 +3210,12 @@ if __name__ == "__main__":
         threading.Thread(target=bot_worker, daemon=True, name="bot").start()
         whatsapp.owner["name"] = OWNER_NAME or "me"
         whatsapp.start(HERE, wa_message)
+        try:  # stickers con sonido (.soundsticker), lo de lajt-sticker-bot
+            import stickers
+            stickers.start(HERE, log=bot_log)
+            whatsapp.STICKER_HOOK[0] = stickers.handle
+        except Exception as e:
+            print("Stickers con sonido:", e)
         threading.Thread(target=import_exports, daemon=True, name="importar").start()
     threading.Thread(target=brain, daemon=True).start()
     root.mainloop()

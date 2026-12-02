@@ -120,6 +120,7 @@ def ready():
 
 
 _started = [time.time()]
+STICKER_HOOK = [None]  # lo pone talos.py: stickers.handle
 
 
 def start(folder, on_message, on_status=print):
@@ -295,6 +296,13 @@ def _incoming(cl, ev, on_message):
     src = ev.Info.MessageSource
     if src.Chat.Server in ("broadcast", "newsletter"):
         return
+    if STICKER_HOOK[0]:  # ".soundsticker": lo hace el modulo de stickers, nadie mas lo responde
+        try:
+            old = (_seconds(ev.Info.Timestamp) or time.time()) < _started[0] - 20
+            if STICKER_HOOK[0](cl, ev, old):
+                return
+        except Exception as e:
+            print("Stickers:", e)
     msg = ev.Message
     media = ("image" if msg.HasField("imageMessage") else "sticker" if msg.HasField("stickerMessage")
              else "video" if msg.HasField("videoMessage") else None)
