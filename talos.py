@@ -1018,15 +1018,39 @@ def chat(messages, max_tokens=300):
             time.sleep(3 + attempt * 3)
 
 
+ai_stats = []  # (tokens leidos, s leyendo, tokens escritos, s escribiendo) de las llamadas de esta respuesta
+
+
+def ai_timing():
+    """ " · leyó 812 en 3.1 s, escribió 40 en 6.2 s" de la ultima respuesta."""
+    if not ai_stats:
+        return ""
+    read_n = sum(a for a, _, _, _ in ai_stats)
+    read_s = sum(b for _, b, _, _ in ai_stats)
+    gen_n = sum(c for _, _, c, _ in ai_stats)
+    gen_s = sum(d for _, _, _, d in ai_stats)
+    calls = len(ai_stats)
+    ai_stats.clear()
+    return (f" · IA: leyó {read_n} tokens en {read_s:.1f} s, escribió {gen_n} en {gen_s:.1f} s"
+            + (f", {calls} intentos" if calls > 1 else ""))
+
+
 def _chat_once(messages, max_tokens):
     kwargs = dict(model=MODEL, messages=messages, keep_alive=KEEP_ALIVE,
                   options={"num_predict": max_tokens, "num_ctx": AI_CONTEXT})
     try:
-        return ollama.chat(think=False, **kwargs)["message"]["content"]
+        response = ollama.chat(think=False, **kwargs)
     except Exception as e:
         if "think" not in str(e).lower():
             raise
-        return ollama.chat(**kwargs)["message"]["content"]
+        response = ollama.chat(**kwargs)
+    if threading.current_thread().name == "bot":
+        try:
+            ai_stats.append((response.get("prompt_eval_count") or 0, (response.get("prompt_eval_duration") or 0) / 1e9,
+                             response.get("eval_count") or 0, (response.get("eval_duration") or 0) / 1e9))
+        except Exception:
+            pass
+    return response["message"]["content"]
 
 
 def warm_up():
@@ -2270,7 +2294,7 @@ def bot_context(session, m, text):
     memory = bot_memory(key, whatsapp.title_of(key) or m.get("who", ""))
     shared = shared_notes() if is_casual(session) else ""
     if shared and shared[:300] not in memory:
-        memory = (shared + ("\n\nNOTAS DE ESTE CHAT:\n" + memory if memory else ""))[:7000]
+        memory = (shared + ("\n\nNOTAS DE ESTE CHAT:\n" + memory if memory else ""))[:9500]
     if m.get("quoted_id"):
         window = whatsapp.around(key, m["quoted_id"])
         if window:
@@ -2282,12 +2306,12 @@ def bot_context(session, m, text):
         if hits:
             parts.append("Older messages from this chat that may be relevant:\n"
                          + "\n...\n".join(whatsapp.lines(rows) for rows in hits))
-    last = whatsapp.recent(key, 30 if m.get("is_group") or session.get("is_group") else 14)
+    last = whatsapp.recent(key, 15 if m.get("is_group") or session.get("is_group") else 10)
     if last:
         parts.append("The latest messages in this chat, with everyone (lines from 'Talos (bot)' are yours: "
                      "keep the thread, remember what you already told each person, and do not repeat "
                      "yourself):\n" + whatsapp.lines(last))
-    context = "\n\n".join(parts)[-max(3000, 11000 - len(memory)):]  # que quepa en lo que la IA puede leer
+    context = "\n\n".join(parts)[-max(3000, 13000 - len(memory)):]  # que quepa en lo que la IA puede leer
     if memory:  # las notas van siempre completas, y separadas de lo que cambia
         context = memory + NOTES_MARK + context
     return context
@@ -2488,6 +2512,15 @@ LEARN_EVERY = 150     # cada cuantos mensajes nuevos del grupo repasa lo que pas
 LEARN_STATE = os.path.join(HERE, "bot_memoria", "aprendido.json")
 
 
+bot_busy = [0.0]  # cuando fue la ultima vez que el bot respondio algo
+
+
+def wait_quiet(minutes=8):
+    """Espera a que el bot lleve un rato sin trabajar (las tareas de fondo le borran el cache a la IA)."""
+    while not bot_queue.empty() or time.time() - bot_busy[0] < minutes * 60:
+        time.sleep(20)
+
+
 def bot_learner():
     """Cada rato repasa los mensajes nuevos de los chats que tienen notas y guarda lo importante."""
     time.sleep(120)
@@ -2519,8 +2552,7 @@ def learn_round():
         rows = whatsapp.since(chat_key, since, 600)
         if len(rows) < LEARN_EVERY:
             continue
-        while not bot_queue.empty():  # primero lo que esten esperando
-            time.sleep(10)
+        wait_quiet()  # solo cuando el grupo este tranquilo
         with open(path, encoding="utf-8") as f:
             notes = f.read()[:4500]
         try:
@@ -2640,8 +2672,7 @@ def sticker_describer():
             files = [f for f in os.listdir(STICKER_DIR) if f.endswith(".webp") and f not in info] \
                 if os.path.isdir(STICKER_DIR) else []
             for f in files[:5]:
-                while not bot_queue.empty():
-                    time.sleep(5)
+                wait_quiet()
                 from PIL import Image
                 img = Image.open(os.path.join(STICKER_DIR, f)).convert("RGBA")
                 back = Image.new("RGBA", img.size, (255, 255, 255, 255))
@@ -2860,6 +2891,7 @@ def bot_send(m, text):
 def bot_worker():
     while True:
         kind, key, m, text = bot_queue.get()
+        bot_busy[0] = time.time()
         bot_thread.key, bot_thread.who = key, m.get("who", "")
         try:
             session = bot_chats.get(key)
@@ -2977,7 +3009,7 @@ def bot_worker():
                         else f"(replying to a voice note nobody could understand) {text}").strip()
             elif kind_q == "text" and m.get("quoted_text"):
                 text = f"(replying to: \"{m['quoted_text'][:300]}\") {text}".strip()
-            whatsapp.typing(session["chat"])  # "escribiendo..." mientras piensa
+            keep_typing(session["chat"])  # "escribiendo..." todo el rato mientras piensa
             try:
                 context = bot_context(session, m, text)
             except Exception as e:
@@ -2994,8 +3026,10 @@ def bot_worker():
             if not answer and not session.get("sticker"):
                 bot_log("   · (no hacía falta responder)")
                 continue
+            stop_typing(session["chat"])
             bot_send_reply(m, session, answer)
-            bot_log(f"   → {answer}   ({time.time() - started:.1f} s)")
+            bot_busy[0] = time.time()
+            bot_log(f"   → {answer}   ({time.time() - started:.1f} s{ai_timing()})")
         except Exception as e:
             reason = why_failed(e)
             bot_log(f"   ❌ Falló: {reason}")
@@ -3024,6 +3058,30 @@ def why_failed(e):
     return f"error inesperado ({text[:150]})."
 
 
+
+
+typing_until = {}
+
+
+def keep_typing(chat, seconds=90):
+    """WhatsApp quita el "escribiendo..." a los ~10 s: se repite hasta que salga la respuesta."""
+    key = str(chat)
+    already = typing_until.get(key, 0) > time.time()
+    typing_until[key] = time.time() + seconds
+
+    def loop():
+        while typing_until.get(key, 0) > time.time():
+            try:
+                whatsapp.typing(chat)
+            except Exception:
+                return
+            time.sleep(8)
+    if not already:
+        threading.Thread(target=loop, daemon=True).start()
+
+
+def stop_typing(chat):
+    typing_until.pop(str(chat), None)
 
 
 def bot_stop_target(plain):
