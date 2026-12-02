@@ -2733,21 +2733,12 @@ def bot_reply(session, text, picture=None, context="", may_skip=False):
             "something different."))
         answer = chat(messages, max_tokens=200)
     about_owner = bool(relative) or mentions_owner(re.sub(r"^\[[^\]]*\(your boss\) says\]:?", "", text))
-    owner_talking = text.startswith(f"[{owner} (your boss) says]")
     if not casual and has_swearing(answer):
         messages[0] = dict(messages[0], content=messages[0]["content"] + (
             "\n\nIMPORTANT: your last draft had swear words. Write it again, polite and respectful, with none."))
         answer = chat(messages, max_tokens=200)
         if has_swearing(answer):
             answer = f"Con gusto, yo le paso el mensaje a {owner} 😊" if relative else "Dale 👍"
-    if owner_talking and re.search(rf"\b({OWNER_INSULTS})\b", comandos._strip(answer.lower())):
-        messages[0] = dict(messages[0], content=messages[0]["content"] + (
-            f"\n\nIMPORTANT: you are talking to {owner}, your boss. Your last draft insulted him. Answer him "
-            "again with attitude and jokes if you want, but with no insults or swear words aimed at him."))
-        answer = chat(messages, max_tokens=110 if casual else 200)
-        if re.search(rf"\b({OWNER_INSULTS})\b", comandos._strip(answer.lower())):
-            answer = re.sub(rf"\b({OWNER_INSULTS})\b", "", answer, flags=re.I)
-            answer = re.sub(r"\s{2,}", " ", answer).strip(" ,.") or "dale pues 👍"
     if insults_owner(answer, about_owner):  # nunca contra el jefe: se vuelve a pedir con la orden bien clara
         messages[0] = dict(messages[0], content=messages[0]["content"] + (
             f"\n\nIMPORTANT: your last draft insulted {owner}. Write it again without saying anything bad about "
