@@ -3314,7 +3314,35 @@ def brain():
             set_state("sleep")
 
 
+def only_one_talos():
+    """Si quedo otra copia de TALOS abierta (por ejemplo en segundo plano), la cierra: dos copias con el
+    mismo WhatsApp se pelean la conexion y ninguna recibe bien los mensajes."""
+    path = os.path.join(HERE, "talos_pid.txt")
+    try:
+        with open(path) as f:
+            old = int(f.read().strip())
+    except (OSError, ValueError):
+        old = 0
+    if old and old not in (os.getpid(), os.getppid()) and os.name == "nt":  # la app que me abrio no cuenta
+        try:
+            found = subprocess.run(["tasklist", "/FI", f"PID eq {old}", "/FO", "CSV", "/NH"], capture_output=True,
+                                   text=True, creationflags=0x08000000).stdout.lower()
+            if found.startswith("\"python.exe\""):  # solo TALOS (python.exe), nunca la app (pythonw)
+                subprocess.run(["taskkill", "/PID", str(old), "/T", "/F"], capture_output=True,
+                               creationflags=0x08000000)
+                print(f"Cerré otra copia de TALOS que seguía abierta (proceso {old}).")
+                time.sleep(2)
+        except Exception as e:
+            print("Revisando otra copia de TALOS:", e)
+    try:
+        with open(path, "w") as f:
+            f.write(str(os.getpid()))
+    except OSError:
+        pass
+
+
 if __name__ == "__main__":
+    only_one_talos()
     root = ui.create(S, events)
     threading.Thread(target=load_apps, daemon=True).start()
     threading.Thread(target=warm_up, daemon=True).start()

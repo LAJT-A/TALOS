@@ -120,6 +120,7 @@ def ready():
 
 
 _started = [time.time()]
+_undecrypt_warned = {}
 STICKER_HOOK = [None]  # lo pone talos.py: stickers.handle
 
 
@@ -144,6 +145,10 @@ def _run(folder, on_message, on_status):
     for logger in (neonize_log, logging.getLogger("whatsmeow"), logging.getLogger("Whatsmeow")):
         logger.setLevel(logging.WARNING)
     from neonize.events import ConnectedEv, HistorySyncEv, LoggedOutEv, MessageEv, PairStatusEv
+    try:
+        from neonize.events import StreamReplacedEv, UndecryptableMessageEv
+    except ImportError:
+        StreamReplacedEv = UndecryptableMessageEv = None
     from neonize.proto.waCompanionReg.WACompanionReg_pb2 import DeviceProps
 
     db = os.path.join(folder, "whatsapp.db")
@@ -190,6 +195,28 @@ def _run(folder, on_message, on_status):
             except OSError:
                 pass
             on_status("WhatsApp directo: conectado")
+
+        if StreamReplacedEv is not None:
+            @client.event(StreamReplacedEv)
+            def _replaced(_, ev):
+                state["status"] = "replaced"
+                on_status("WhatsApp directo: OTRA copia de TALOS se conectó con este mismo WhatsApp y me sacó. "
+                          "Cierra todas las ventanas de TALOS (y en el Administrador de tareas, los python.exe) "
+                          "y abre TALOS una sola vez.")
+
+        if UndecryptableMessageEv is not None:
+            @client.event(UndecryptableMessageEv)
+            def _undecryptable(cl, ev):
+                try:
+                    src = ev.Info.MessageSource
+                    where = _name_of_group(cl, src.Chat) if src.IsGroup else (src.Chat.User or "un chat")
+                    key = _jid_text(src.Chat)
+                    if time.time() - _undecrypt_warned.get(key, 0) > 600:
+                        _undecrypt_warned[key] = time.time()
+                        print(f"WhatsApp: no pude leer un mensaje de \"{where}\" (WhatsApp no me mandó la llave). "
+                              "Si te pasa con todo, vuelve a vincular TALOS.")
+                except Exception:
+                    pass
 
         @client.event(LoggedOutEv)
         def _logged_out(cl, ev):
@@ -316,6 +343,8 @@ def _incoming(cl, ev, on_message):
     name = owner["name"] if src.IsFromMe else (contact or ev.Info.Pushname or src.Sender.User)
     _archive_add([(_jid_text(src.Chat), ev.Info.ID, _jid_text(src.Sender), name,
                    _seconds(ev.Info.Timestamp) or int(time.time()), int(src.IsFromMe), raw or text)])
+    if raw.lstrip().startswith("."):  # para ver en la consola que la orden si llego
+        print(f"WhatsApp: llegó \"{raw.strip()[:40]}\" de {name}")
     if src.IsFromMe and not raw.lstrip().startswith("."):
         return  # lo tuyo solo interesa si es una orden para el bot (".jarvis ...", ".stop")
     if src.IsGroup:
@@ -518,10 +547,17 @@ def _save_sticker(ev):
         if not os.path.exists(path):
             with open(path, "wb") as f:
                 f.write(data)
-            files = sorted((os.path.join(folder, f) for f in os.listdir(folder) if f.endswith(".webp")),
-                           key=os.path.getmtime)
+            def age(p):
+                try:
+                    return os.path.getmtime(p)
+                except OSError:
+                    return 0
+            files = sorted((os.path.join(folder, f) for f in os.listdir(folder) if f.endswith(".webp")), key=age)
             for old in files[:-120]:  # maximo 120: se van los mas viejos
-                os.remove(old)
+                try:
+                    os.remove(old)
+                except OSError:
+                    pass  # ya lo habian borrado
     except Exception as e:
         print("Sticker:", e)
 
