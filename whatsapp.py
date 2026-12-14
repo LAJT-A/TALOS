@@ -121,6 +121,17 @@ def ready():
 
 _started = [time.time()]
 _undecrypt_warned = {}
+import queue as _queue
+_history_queue = _queue.Queue()
+
+
+def _history_worker():
+    while True:
+        cl, ev, job = _history_queue.get()
+        job(cl, ev)
+
+
+threading.Thread(target=_history_worker, daemon=True, name="historial").start()
 _health = {"bad": [], "good": [], "since": 0.0, "relinking": False}
 RESTART = [None]  # lo pone jarvis.py: como reiniciarse para pedir el QR nuevo
 
@@ -270,14 +281,19 @@ def _run(folder, on_message, on_status):
             except Exception:
                 pass
 
-        @client.event(HistorySyncEv)
-        def _history(cl, ev):
+        def _history_job(cl, ev):
             try:
                 n = _history_rows(cl, ev)
                 if n:
                     on_status(f"WhatsApp directo: historial +{n} mensajes (total {count()})")
             except Exception as e:
                 on_status(f"WhatsApp directo (historial): {e}")
+
+        @client.event(HistorySyncEv)
+        def _history(cl, ev):
+            # el historial (puede ser un año entero) se guarda aparte, en orden, para que los mensajes
+            # nuevos (.jarvis, .soundsticker) no tengan que esperar a que termine
+            _history_queue.put((cl, ev, _history_job))
 
         @client.event(MessageEv)
         def _message(cl, ev):
