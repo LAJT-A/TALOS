@@ -121,6 +121,41 @@ def ready():
 
 _started = [time.time()]
 _undecrypt_warned = {}
+_health = {"bad": [], "good": [], "since": 0.0, "relinking": False}
+RESTART = [None]  # lo pone jarvis.py: como reiniciarse para pedir el QR nuevo
+
+
+def _check_broken(folder, on_status):
+    """Si casi todo lo que llega no se puede leer, la sesion se daño: pide el QR de nuevo solo."""
+    now = time.time()
+    for k in ("bad", "good"):
+        _health[k] = [t for t in _health[k] if now - t < 300]
+    if _health["relinking"] or now - _health["since"] < 180:
+        return  # recien conectado: lo viejo que llega roto no cuenta
+    bad, good = len(_health["bad"]), len(_health["good"])
+    if bad >= 25 and good <= bad / 5:
+        _health["relinking"] = True
+        on_status("WhatsApp directo: la conexión se dañó (no puedo leer los mensajes). Te pido el QR de nuevo…")
+        try:
+            with open(os.path.join(folder, "whatsapp_revincular.txt"), "w") as f:
+                f.write(time.strftime("%Y-%m-%d %H:%M") + " sesion dañada")
+        except OSError:
+            pass
+
+        def go():
+            done = threading.Event()
+
+            def bye():  # quita el dispositivo viejo de la lista del telefono (si se puede)
+                try:
+                    _client.logout()
+                except Exception:
+                    pass
+                done.set()
+            threading.Thread(target=bye, daemon=True).start()
+            done.wait(10)
+            if RESTART[0]:
+                RESTART[0]()
+        threading.Thread(target=go, daemon=True).start()
 STICKER_HOOK = [None]  # lo pone talos.py: stickers.handle
 
 
@@ -190,6 +225,7 @@ def _run(folder, on_message, on_status):
         @client.event(ConnectedEv)
         def _connected(_, ev):
             state["status"] = "connected"
+            _health["since"] = time.time()
             try:
                 os.remove(qr_file)
             except OSError:
@@ -207,6 +243,8 @@ def _run(folder, on_message, on_status):
         if UndecryptableMessageEv is not None:
             @client.event(UndecryptableMessageEv)
             def _undecryptable(cl, ev):
+                _health["bad"].append(time.time())
+                _check_broken(folder, on_status)
                 try:
                     src = ev.Info.MessageSource
                     where = _name_of_group(cl, src.Chat) if src.IsGroup else (src.Chat.User or "un chat")
@@ -336,6 +374,7 @@ def _incoming(cl, ev, on_message):
     raw = (msg.conversation or msg.extendedTextMessage.text or msg.imageMessage.caption
            or msg.videoMessage.caption or "")
     quoted, quoted_kind, quoted_text, quoted_id = _quoted(msg)
+    _health["good"].append(time.time())
     text = _text_of(ev.Message)
     if not text:
         return

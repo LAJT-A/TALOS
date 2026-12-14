@@ -3314,6 +3314,18 @@ def brain():
             set_state("sleep")
 
 
+def restart_talos():
+    """Se reinicia solo (por ejemplo para pedir el QR nuevo de WhatsApp)."""
+    print("Reiniciando TALOS…")
+    try:
+        os.remove(os.path.join(HERE, "talos_pid.txt"))
+    except OSError:
+        pass
+    if not os.environ.get("TALOS_APP"):  # en la consola: abre el nuevo en la misma ventana
+        subprocess.Popen([sys.executable] + sys.argv, cwd=HERE)
+    os._exit(3)  # con la app de TALOS, la app lo vuelve a abrir
+
+
 def only_one_talos():
     """Si quedo otra copia de TALOS abierta (por ejemplo en segundo plano), la cierra: dos copias con el
     mismo WhatsApp se pelean la conexion y ninguna recibe bien los mensajes."""
@@ -3361,6 +3373,7 @@ if __name__ == "__main__":
         threading.Thread(target=sticker_describer, daemon=True, name="stickers").start()
         threading.Thread(target=bot_worker, daemon=True, name="bot").start()
         whatsapp.owner["name"] = OWNER_NAME or "me"
+        whatsapp.RESTART[0] = restart_talos
         whatsapp.start(HERE, wa_message)
         try:  # stickers con sonido (.soundsticker), lo de lajt-sticker-bot
             import stickers

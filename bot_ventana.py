@@ -639,7 +639,11 @@ class App:
         self.con_offset, lines = self.tail(CONSOLE, self.con_offset)
         for line in lines:
             self.console_line(line.rstrip("\r"))
-        if self.pid and not alive(self.pid):
+        if self.pid and not alive(self.pid) and os.path.exists(os.path.join(HERE, "whatsapp_revincular.txt")):
+            self.console_line("— Reiniciando TALOS para pedirte el QR de WhatsApp —")
+            self.pid = start_talos()  # se cerro para volver a vincular WhatsApp: se abre de nuevo
+            self.owns = True
+        elif self.pid and not alive(self.pid):
             self.pid = None
             self.status["ia"] = ("IA", "apagada", FAINT)
             self.status["wa"] = ("WhatsApp", "apagado", FAINT)
